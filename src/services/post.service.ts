@@ -1,0 +1,139 @@
+import mongoose, { FilterQuery } from 'mongoose';
+import { Post, IPost } from '../models/post.model';
+import { Comment } from '../models/comment.model';
+import { Like } from '../models/like.model';
+import { ApiError } from '../lib/errors';
+import { uploadImage } from '../lib/cloudinary';
+import type { CreatePostInput, UpdatePostInput } from '../schemas/post.schema';
+
+const DEFAULT_LIMIT = 20;
+
+interface FeedQuery {
+  cursor?: string;
+  limit?: number;
+}
+
+interface AuthorRef {
+  _id: unknown;
+  firstName: string;
+  lastName: string;
+  avatar?: string;
+}
+
+interface PostShape {
+  _id: unknown;
+  author: AuthorRef | unknown;
+  content: string;
+  images: string[];
+  likeCount: number;
+  commentCount: number;
+  likedByMe: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+interface FeedResult {
+  posts: PostShape[];
+  nextCursor: string | null;
+  hasMore: boolean;
+}
+
+export async function getFeed(query: FeedQuery, currentUserId?: string): Promise<FeedResult> {
+  const limit = Math.min(query.limit ?? DEFAULT_LIMIT, 50);
+  const filter: FilterQuery<IPost> = {};
+
+  if (query.cursor) {
+    if (!mongoose.Types.ObjectId.isValid(query.cursor)) {
+      throw new ApiError(400, 'Invalid cursor');
+    }
+    filter._id = { $lt: new mongoose.Types.ObjectId(query.cursor) };
+  }
+
+  // +1 to determine if there's a next page
+  const posts = await Post.find(filter)
+    .populate('author', 'firstName lastName avatar')
+    .sort({ _id: -1 })
+    .limit(limit + 1)
+    .lean();
+
+  const hasMore = posts.length > limit;
+  const page = hasMore ? posts.slice(0, limit) : posts;
+  const nextCursor = hasMore ? String(page[page.length - 1]._id) : null;
+
+  // Batch fetch liked-by-me in one query — prevents N+1
+  const postIds = page.map((p) => p._id);
+  const userLikes = currentUserId
+    ? await Like.find({ userId: currentUserId, targetId: { $in: postIds }, targetType: 'post' })
+        .select('targetId')
+        .lean()
+    : [];
+
+  const likedSet = new Set(userLikes.map((l) => String(l.targetId)));
+
+  const result: PostShape[] = page.map((post) => ({
+    ...(post as object),
+    likedByMe: likedSet.has(String(post._id)),
+  })) as PostShape[];
+
+  return { posts: result, nextCursor, hasMore };
+}
+
+export async function createPost(
+  authorId: string,
+  input: CreatePostInput,
+  file?: Express.Multer.File,
+): Promise<object | null> {
+  const image = file ? await uploadImage(file.buffer) : undefined;
+  const post = await Post.create({
+    author: authorId,
+    content: input.content,
+    ...(image && { image }),
+  });
+  return Post.findById(post._id).populate('author', 'firstName lastName avatar').lean();
+}
+
+export async function getPost(id: string, currentUserId?: string): Promise<object> {
+  if (!mongoose.Types.ObjectId.isValid(id)) throw new ApiError(404, 'Post not found');
+
+  const post = await Post.findById(id)
+    .populate('author', 'firstName lastName avatar')
+    .lean();
+  if (!post) throw new ApiError(404, 'Post not found');
+
+  const likedByMe = currentUserId
+    ? !!(await Like.exists({ userId: currentUserId, targetId: post._id, targetType: 'post' }))
+    : false;
+
+  return { ...post, likedByMe };
+}
+
+export async function deletePost(id: string, currentUserId: string): Promise<void> {
+  if (!mongoose.Types.ObjectId.isValid(id)) throw new ApiError(404, 'Post not found');
+
+  const post = await Post.findById(id).lean();
+  if (!post) throw new ApiError(404, 'Post not found');
+  // IDOR: return 404 whether not found or not owned
+  if (String(post.author) !== currentUserId) throw new ApiError(404, 'Post not found');
+
+  await Promise.all([
+    Post.deleteOne({ _id: id }),
+    Comment.deleteMany({ postId: id }),
+    Like.deleteMany({ targetId: id, targetType: 'post' }),
+  ]);
+}
+
+export async function updatePost(
+  id: string,
+  currentUserId: string,
+  input: UpdatePostInput,
+): Promise<object | null> {
+  if (!mongoose.Types.ObjectId.isValid(id)) throw new ApiError(404, 'Post not found');
+
+  const post = await Post.findById(id).lean();
+  if (!post) throw new ApiError(404, 'Post not found');
+  if (String(post.author) !== currentUserId) throw new ApiError(404, 'Post not found');
+
+  return Post.findByIdAndUpdate(id, { content: input.content }, { new: true })
+    .populate('author', 'firstName lastName avatar')
+    .lean();
+}
