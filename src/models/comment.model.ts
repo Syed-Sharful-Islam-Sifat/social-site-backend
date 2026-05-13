@@ -4,9 +4,9 @@ export interface IComment extends Document {
   postId: Types.ObjectId;
   author: Types.ObjectId;
   content: string;
-  parentId: Types.ObjectId | null; // null = top-level comment, set = reply
+  parentId: Types.ObjectId | null;
   likeCount: number;
-  replyCount: number; // only meaningful when parentId is null
+  replyCount: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -23,9 +23,7 @@ const commentSchema = new Schema<IComment>(
   { timestamps: true, versionKey: false },
 );
 
-// Fetch top-level comments for a post (parentId: null)
 commentSchema.index({ postId: 1, parentId: 1, createdAt: 1 });
-// Fetch replies for a comment
 commentSchema.index({ parentId: 1, createdAt: 1 });
 
 export const Comment = mongoose.model<IComment>('Comment', commentSchema);

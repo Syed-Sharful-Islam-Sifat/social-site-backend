@@ -5,14 +5,24 @@ import { Comment } from '../models/comment.model';
 import { User } from '../models/user.model';
 import { ApiError } from '../lib/errors';
 
-async function assertTargetExists(targetId: string, targetType: LikeTargetType): Promise<void> {
+interface LikeContext {
+  postId: mongoose.Types.ObjectId;
+  parentCommentId?: mongoose.Types.ObjectId;
+}
+
+async function resolveLikeContext(targetId: string, targetType: LikeTargetType): Promise<LikeContext> {
   if (targetType === 'post') {
-    const exists = await Post.exists({ _id: targetId });
-    if (!exists) throw new ApiError(404, 'Post not found');
-  } else {
-    const exists = await Comment.exists({ _id: targetId });
-    if (!exists) throw new ApiError(404, 'Comment not found');
+    const post = await Post.findById(targetId).select('_id').lean();
+    if (!post) throw new ApiError(404, 'Post not found');
+    return { postId: post._id as mongoose.Types.ObjectId };
   }
+
+  const comment = await Comment.findById(targetId).select('postId parentId').lean();
+  if (!comment) throw new ApiError(404, 'Comment not found');
+  return {
+    postId: comment.postId as mongoose.Types.ObjectId,
+    ...(comment.parentId && { parentCommentId: comment.parentId as mongoose.Types.ObjectId }),
+  };
 }
 
 async function incrementLikeCount(targetId: string, targetType: LikeTargetType, delta: 1 | -1): Promise<number> {
@@ -36,7 +46,7 @@ export async function toggleLike(
     throw new ApiError(404, targetType === 'post' ? 'Post not found' : 'Comment not found');
   }
 
-  await assertTargetExists(targetId, targetType);
+  const ctx = await resolveLikeContext(targetId, targetType);
 
   const existing = await Like.findOne({ userId, targetId, targetType }).lean();
 
@@ -46,7 +56,7 @@ export async function toggleLike(
     return { liked: false, likeCount };
   }
 
-  await Like.create({ userId, targetId, targetType });
+  await Like.create({ userId, targetId, targetType, postId: ctx.postId, ...(ctx.parentCommentId && { parentCommentId: ctx.parentCommentId }) });
   const likeCount = await incrementLikeCount(targetId, targetType, 1);
   return { liked: true, likeCount };
 }
@@ -59,7 +69,7 @@ export async function getLikes(
     throw new ApiError(404, targetType === 'post' ? 'Post not found' : 'Comment not found');
   }
 
-  await assertTargetExists(targetId, targetType);
+  await resolveLikeContext(targetId, targetType);
 
   const likes = await Like.find({ targetId, targetType })
     .sort({ createdAt: -1 })

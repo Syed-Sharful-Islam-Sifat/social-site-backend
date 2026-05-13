@@ -24,7 +24,8 @@ interface PostShape {
   _id: unknown;
   author: AuthorRef | unknown;
   content: string;
-  images: string[];
+  image?: string;
+  visibility: 'public' | 'private';
   likeCount: number;
   commentCount: number;
   likedByMe: boolean;
@@ -40,7 +41,11 @@ interface FeedResult {
 
 export async function getFeed(query: FeedQuery, currentUserId?: string): Promise<FeedResult> {
   const limit = Math.min(query.limit ?? DEFAULT_LIMIT, 50);
-  const filter: FilterQuery<IPost> = {};
+  const visibilityFilter = currentUserId
+    ? { $or: [{ visibility: 'public' }, { author: currentUserId }] }
+    : { visibility: 'public' };
+
+  const filter: FilterQuery<IPost> = { ...visibilityFilter };
 
   if (query.cursor) {
     if (!mongoose.Types.ObjectId.isValid(query.cursor)) {
@@ -49,7 +54,7 @@ export async function getFeed(query: FeedQuery, currentUserId?: string): Promise
     filter._id = { $lt: new mongoose.Types.ObjectId(query.cursor) };
   }
 
-  // +1 to determine if there's a next page
+ 
   const posts = await Post.find(filter)
     .populate('author', 'firstName lastName avatar')
     .sort({ _id: -1 })
@@ -60,7 +65,7 @@ export async function getFeed(query: FeedQuery, currentUserId?: string): Promise
   const page = hasMore ? posts.slice(0, limit) : posts;
   const nextCursor = hasMore ? String(page[page.length - 1]._id) : null;
 
-  // Batch fetch liked-by-me in one query — prevents N+1
+ 
   const postIds = page.map((p) => p._id);
   const userLikes = currentUserId
     ? await Like.find({ userId: currentUserId, targetId: { $in: postIds }, targetType: 'post' })
@@ -87,6 +92,7 @@ export async function createPost(
   const post = await Post.create({
     author: authorId,
     content: input.content,
+    visibility: input.visibility,
     ...(image && { image }),
   });
   return Post.findById(post._id).populate('author', 'firstName lastName avatar').lean();
@@ -100,6 +106,11 @@ export async function getPost(id: string, currentUserId?: string): Promise<objec
     .lean();
   if (!post) throw new ApiError(404, 'Post not found');
 
+  
+  if (post.visibility === 'private' && String(post.author) !== currentUserId) {
+    throw new ApiError(404, 'Post not found');
+  }
+
   const likedByMe = currentUserId
     ? !!(await Like.exists({ userId: currentUserId, targetId: post._id, targetType: 'post' }))
     : false;
@@ -112,13 +123,13 @@ export async function deletePost(id: string, currentUserId: string): Promise<voi
 
   const post = await Post.findById(id).lean();
   if (!post) throw new ApiError(404, 'Post not found');
-  // IDOR: return 404 whether not found or not owned
+  
   if (String(post.author) !== currentUserId) throw new ApiError(404, 'Post not found');
 
   await Promise.all([
     Post.deleteOne({ _id: id }),
     Comment.deleteMany({ postId: id }),
-    Like.deleteMany({ targetId: id, targetType: 'post' }),
+    Like.deleteMany({ postId: id }),
   ]);
 }
 
@@ -133,7 +144,10 @@ export async function updatePost(
   if (!post) throw new ApiError(404, 'Post not found');
   if (String(post.author) !== currentUserId) throw new ApiError(404, 'Post not found');
 
-  return Post.findByIdAndUpdate(id, { content: input.content }, { new: true })
+  const updates: Record<string, unknown> = { content: input.content };
+  if (input.visibility) updates.visibility = input.visibility;
+
+  return Post.findByIdAndUpdate(id, updates, { new: true })
     .populate('author', 'firstName lastName avatar')
     .lean();
 }

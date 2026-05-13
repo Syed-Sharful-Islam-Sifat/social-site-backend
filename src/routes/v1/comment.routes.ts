@@ -8,15 +8,12 @@ import { createCommentSchema } from '../../schemas/comment.schema';
 
 const router = Router();
 
-// Comment actions
 router.delete('/:id', requireAuth, CommentController.deleteComment);
 
-// Likes on comments
 router.post('/:id/like', requireAuth, toggleLike('comment'));
-router.get('/:id/likes', getLikes('comment'));
+router.get('/:id/likes', requireAuth, getLikes('comment'));
 
-// Replies
-router.get('/:id/replies', CommentController.getReplies);
+router.get('/:id/replies', requireAuth, CommentController.getReplies);
 router.post('/:id/replies', requireAuth, createCommentRateLimit, validate(createCommentSchema), CommentController.createReply);
 
 export default router;

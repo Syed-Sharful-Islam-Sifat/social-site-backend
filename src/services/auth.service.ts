@@ -36,7 +36,6 @@ function formatUser(user: { _id: unknown; firstName: string; lastName: string; e
 export async function register(input: RegisterFormData): Promise<{ token: string; user: SafeUser }> {
   const existing = await User.findOne({ email: input.email }).lean();
   if (existing) throw new ApiError(409, 'Email already registered', 'email');
-
   const passwordHash = await bcrypt.hash(input.password, BCRYPT_ROUNDS);
 
   let user;
@@ -48,7 +47,6 @@ export async function register(input: RegisterFormData): Promise<{ token: string
       passwordHash,
     });
   } catch (err: unknown) {
-    // Race condition: two requests passed the findOne check simultaneously
     if (isMongoDuplicateKeyError(err)) {
       throw new ApiError(409, 'Email already registered', 'email');
     }
@@ -62,7 +60,6 @@ export async function register(input: RegisterFormData): Promise<{ token: string
 export async function login(input: LoginFormData): Promise<{ token: string; user: SafeUser }> {
   const user = await User.findOne({ email: input.email }).select('+passwordHash').lean();
 
-  // Constant-time path — same error regardless of whether email was found
   const passwordHash = user?.passwordHash ?? '$2b$12$invalidhashpaddingtomaintaintiming0000000000000';
   const match = await bcrypt.compare(input.password, passwordHash);
 

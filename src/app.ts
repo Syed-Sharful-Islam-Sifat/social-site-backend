@@ -14,7 +14,6 @@ import likeRoutes from './routes/v1/like.routes';
 
 const app = express();
 
-// ─── Request logging ─────────────────────────────────────────────────────────
 app.use((req: express.Request, res: express.Response, next: express.NextFunction) => {
   if (req.url === '/health') return next();
   const start = Date.now();
@@ -28,7 +27,6 @@ app.use((req: express.Request, res: express.Response, next: express.NextFunction
   next();
 });
 
-// ─── Security ────────────────────────────────────────────────────────────────
 app.set('trust proxy', 1); // trust nginx
 app.use(helmet());
 app.use(
@@ -38,31 +36,25 @@ app.use(
   }),
 );
 
-// ─── Parsing ──────────────────────────────────────────────────────────────────
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: false }));
 app.use(cookieParser());
 
-// ─── Rate limiting (global) ──────────────────────────────────────────────────
 app.use('/api/', apiRateLimit);
 
-// ─── Routes ──────────────────────────────────────────────────────────────────
 app.use('/api/v1/auth', authRoutes);
 app.use('/api/v1/posts', postRoutes);
 app.use('/api/v1/comments', commentRoutes);
 app.use('/api/v1', likeRoutes); // handles /replies/:id and reply likes
 
-// ─── Health check ────────────────────────────────────────────────────────────
 app.get('/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 
-// ─── 404 ─────────────────────────────────────────────────────────────────────
 app.use((_req, res) => {
   res.status(404).json({ success: false, message: 'Route not found' });
 });
 
-// ─── Global error handler (must be last) ─────────────────────────────────────
 app.use(errorHandler);
 
 export default app;

@@ -29,3 +29,8 @@ coverage/
 
 # PM2
 .pm2/
+
+# Claude Code
+.claude/
+
+

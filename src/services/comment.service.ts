@@ -27,8 +27,6 @@ interface PageResult {
   hasMore: boolean;
 }
 
-// ─── Comments ───────────────────────────────────────────────────────────────
-
 export async function getComments(
   postId: string,
   cursor: string | undefined,
@@ -103,12 +101,10 @@ export async function deleteComment(id: string, currentUserId: string): Promise<
   await Promise.all([
     Comment.deleteOne({ _id: id }),
     Comment.deleteMany({ parentId: id }),
-    Like.deleteMany({ targetId: id, targetType: 'comment' }),
+    Like.deleteMany({ $or: [{ targetId: id }, { parentCommentId: id }] }),
     Post.updateOne({ _id: comment.postId }, { $inc: { commentCount: -1 } }),
   ]);
 }
-
-// ─── Replies ─────────────────────────────────────────────────────────────────
 
 export async function getReplies(
   commentId: string,
@@ -162,7 +158,6 @@ export async function createReply(
 
   const parent = await Comment.findById(commentId).lean();
   if (!parent) throw new ApiError(404, 'Comment not found');
-  // Prevent nested replies (only one level deep)
   if (parent.parentId !== null) throw new ApiError(400, 'Cannot reply to a reply');
 
   const [reply] = await Promise.all([

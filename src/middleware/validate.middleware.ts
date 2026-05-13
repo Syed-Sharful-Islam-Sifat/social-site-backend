@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
-import { ZodSchema, ZodError } from 'zod';
+import { ZodSchema } from 'zod';
 
 export function validate(schema: ZodSchema) {
   return (req: Request, res: Response, next: NextFunction): void => {
@@ -10,10 +10,13 @@ export function validate(schema: ZodSchema) {
     }
 
     const firstError = result.error.errors[0];
+    const message = firstError?.message ?? 'Validation failed';
+    const field = firstError?.path[0];
+    res.locals.errorMessage = field ? `[${field}] ${message}` : message;
     res.status(400).json({
       success: false,
-      message: firstError?.message ?? 'Validation failed',
-      field: firstError?.path[0] ?? undefined,
+      message,
+      field: field ?? undefined,
     });
   };
 }

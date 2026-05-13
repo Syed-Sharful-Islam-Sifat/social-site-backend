@@ -13,16 +13,14 @@ const router = Router();
 router.get('/', requireAuth, PostController.getFeed);
 
 router.post('/', requireAuth, createPostRateLimit, upload.single('image'), validate(createPostSchema), PostController.createPost);
-router.get('/:id', PostController.getPost);
+router.get('/:id', requireAuth, PostController.getPost);
 router.delete('/:id', requireAuth, PostController.deletePost);
 router.patch('/:id', requireAuth, validate(updatePostSchema), PostController.updatePost);
 
-// Likes on posts
 router.post('/:id/like', requireAuth, toggleLike('post'));
-router.get('/:id/likes', getLikes('post'));
+router.get('/:id/likes', requireAuth, getLikes('post'));
 
-// Comments on posts
-router.get('/:id/comments', PostController.getComments);
+router.get('/:id/comments', requireAuth, PostController.getComments);
 router.post('/:id/comments', requireAuth, createCommentRateLimit, validate(createCommentSchema), PostController.createComment);
 
 export default router;
