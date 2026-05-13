@@ -55,9 +55,32 @@ Straightforward — stores the fields required by the task: `firstName`, `lastNa
 
 Post carries denormalized `likeCount` and `commentCount` fields. Counting from the Like and Comment collections on every feed request is expensive at scale. These counters are maintained with atomic `$inc` operations to stay consistent under concurrent writes.
 
-### Comment
+### Comment & Reply
 
-Comments and replies share the same collection, distinguished by `parentId`. A top-level comment has `parentId: null`. A reply has `parentId` set to the parent comment's `_id`. One collection, one index strategy, one set of service functions. The nesting depth is capped at one level in code — replies cannot have replies.
+Comments and replies share the same collection, distinguished by a single field: `parentId`. A top-level comment has `parentId: null`. A reply has `parentId` set to the `_id` of its parent comment. Two separate collections (e.g. `comments` and `replies`) were considered and rejected — they would require two sets of routes, controllers, service functions, and indexes for data that is structurally identical. One collection, one schema, one index strategy.
+
+**Nesting is capped at one level**, enforced in the service layer. When `createReply` is called, the parent comment is fetched and checked: if `parent.parentId !== null`, the request is rejected with a 400. Replies cannot have replies. This is a product decision as much as a technical one — threaded depth beyond one level adds UI complexity and moderation burden with little benefit at this scale.
+
+**Fetch strategy** — comments and replies are fetched through separate endpoints and separate queries. The comments endpoint (`GET /posts/:id/comments`) queries `{ postId, parentId: null }` to return only top-level comments. Replies for a given comment are loaded on demand via `GET /comments/:id/replies`, querying `{ parentId: commentId }`. This lazy loading means a post with 200 comments does not also load all reply threads — only the replies the user expands are fetched.
+
+Both queries use cursor-based pagination on `_id` and sort ascending (`{ _id: 1 }`). Comments in a thread are read oldest-first, top to bottom — the opposite of the feed. The cursor is the last seen `_id`; subsequent pages use `{ _id: { $gt: cursor } }`.
+
+**Index strategy** — two compound indexes serve the two query patterns:
+
+| Index | Query it serves |
+|---|---|
+| `{ postId, parentId, createdAt }` | Top-level comments for a post — filters by `postId` and `parentId: null` |
+| `{ parentId, createdAt }` | Replies for a comment — filters by `parentId` |
+
+Both include `createdAt` to support future sort-by-date queries without a collection scan.
+
+**`replyCount`** is denormalized on the parent comment document, maintained with atomic `$inc` on reply create and delete. The same reasoning applies as `commentCount` on Post — counting reply documents on every request is unnecessary work.
+
+**`likedByMe`** is resolved for the page in one query, using the same `$in` set approach as the feed.
+
+**Cascade delete** — deleting a top-level comment must also remove its replies and all associated likes. `deleteComment` runs four operations in parallel via `Promise.all`: delete the comment, delete all its replies (`Comment.deleteMany({ parentId: id })`), delete all likes on the comment and its replies (`Like.deleteMany({ $or: [{ targetId: id }, { parentCommentId: id }] })`), and decrement `commentCount` on the post. The `parentCommentId` field on Like documents makes the like cleanup a single query — no reply IDs need to be loaded into memory first.
+
+**Separate delete endpoints** — a top-level comment and a reply share the same collection but are intentionally deleted through different endpoints. The service enforces this at the boundary: `deleteComment` rejects documents where `parentId !== null`, and `deleteReply` rejects documents where `parentId === null`. This prevents accidental cross-endpoint deletions and keeps the cleanup logic for each case simple and correct.
 
 ### Like
 
