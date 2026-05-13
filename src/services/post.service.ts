@@ -88,7 +88,14 @@ export async function createPost(
   input: CreatePostInput,
   file?: Express.Multer.File,
 ): Promise<object | null> {
-  const image = file ? await uploadImage(file.buffer) : undefined;
+  let image: string | undefined;
+  if (file) {
+    try {
+      image = await uploadImage(file.buffer);
+    } catch {
+      throw new ApiError(503, 'Image upload failed. Please try again.');
+    }
+  }
   const post = await Post.create({
     author: authorId,
     content: input.content,
